@@ -25,6 +25,7 @@ interface ProductRow {
 }
 
 const SIZES: Size[] = ["S", "M", "L", "XL"];
+const PRODUCTS_PAGE_SIZE = 9;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
@@ -78,6 +79,7 @@ export default function ProductsManager() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [activeFilter, setActiveFilter] = useState("");
+  const [page, setPage] = useState(1);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -267,6 +269,12 @@ export default function ProductsManager() {
         (activeFilter === "active" ? product.is_active : !product.is_active))
     );
   });
+  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / PRODUCTS_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const visibleProducts = filteredProducts.slice(
+    (currentPage - 1) * PRODUCTS_PAGE_SIZE,
+    currentPage * PRODUCTS_PAGE_SIZE,
+  );
   const selectedProduct = products.find((product) => product.slug === selectedSlug);
   const imageUrl = (path: string | null) =>
     path
@@ -464,7 +472,10 @@ export default function ProductsManager() {
                 <input
                   type="search"
                   value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(1);
+                  }}
                   placeholder="Name, slug, category, or colorway"
                   className="min-h-11 border border-neutral-300 bg-white px-3 text-sm font-normal text-neutral-900"
                 />
@@ -473,7 +484,10 @@ export default function ProductsManager() {
                 Category
                 <select
                   value={categoryFilter}
-                  onChange={(event) => setCategoryFilter(event.target.value)}
+                  onChange={(event) => {
+                    setCategoryFilter(event.target.value);
+                    setPage(1);
+                  }}
                   className="min-h-11 border border-neutral-300 bg-white px-3 text-sm font-normal text-neutral-900"
                 >
                   <option value="">All categories</option>
@@ -488,7 +502,10 @@ export default function ProductsManager() {
                 Product status
                 <select
                   value={activeFilter}
-                  onChange={(event) => setActiveFilter(event.target.value)}
+                  onChange={(event) => {
+                    setActiveFilter(event.target.value);
+                    setPage(1);
+                  }}
                   className="min-h-11 border border-neutral-300 bg-white px-3 text-sm font-normal text-neutral-900"
                 >
                   <option value="">All products</option>
@@ -498,11 +515,14 @@ export default function ProductsManager() {
               </label>
             </div>
             <p className="mt-4 text-sm text-neutral-600">
-              Showing {filteredProducts.length} of {products.length} products
+              Showing {filteredProducts.length === 0 ? 0 : (currentPage - 1) * PRODUCTS_PAGE_SIZE + 1}–
+              {Math.min(currentPage * PRODUCTS_PAGE_SIZE, filteredProducts.length)} of{" "}
+              {filteredProducts.length} filtered products ({products.length} total)
             </p>
             {filteredProducts.length > 0 ? (
-              <ul className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {filteredProducts.map((product) => {
+              <>
+                <ul className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {visibleProducts.map((product) => {
                   const frontImageUrl = imageUrl(product.front_image_path);
                   return (
                     <li key={product.slug}>
@@ -551,7 +571,33 @@ export default function ProductsManager() {
                     </li>
                   );
                 })}
-              </ul>
+                </ul>
+                {pageCount > 1 && (
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-sm text-neutral-600">
+                    <p>
+                      Page {currentPage} of {pageCount}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPage((current) => Math.max(1, current - 1))}
+                        disabled={currentPage === 1}
+                        className="min-h-10 border border-neutral-300 bg-white px-3 font-semibold text-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+                        disabled={currentPage === pageCount}
+                        className="min-h-10 border border-neutral-300 bg-white px-3 font-semibold text-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             ) : (
               <p className="mt-3 border border-black/10 bg-white p-5 text-sm text-neutral-600">
                 No products match your search and filters.
