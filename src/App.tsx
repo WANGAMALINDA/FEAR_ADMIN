@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
+import AnalyticsManager from "./components/AnalyticsManager";
 import OrdersManager from "./components/OrdersManager";
 import ProductsManager from "./components/ProductsManager";
 import { getSupabaseClient, isAdminUser, supabase } from "./lib/supabase";
 
-type Section = "orders" | "products";
+type Section = "analytics" | "orders" | "products";
 
 function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "The request could not be completed.";
@@ -210,7 +211,7 @@ export default function App() {
 
       <div className="mx-auto grid max-w-7xl gap-8 px-5 py-8 sm:px-8 lg:grid-cols-[220px_1fr] lg:py-12">
         <nav aria-label="Admin sections" className="flex gap-2 lg:flex-col">
-          {(["orders", "products"] as const).map((item) => (
+          {(["analytics", "orders", "products"] as const).map((item) => (
             <button
               key={item}
               type="button"
@@ -233,7 +234,9 @@ export default function App() {
               {error}
             </p>
           )}
-          {section === "orders" ? (
+          {section === "analytics" ? (
+            <AnalyticsManager />
+          ) : section === "orders" ? (
             <OrdersManager />
           ) : (
             <ProductsManager />

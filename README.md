@@ -27,6 +27,12 @@ The storefront reads active products from those same tables, so newly created
 products appear in the customer catalog once they have an active variant and
 front image.
 
+The analytics page also requires
+`../FEAR/fear/supabase/migrations/20261220203000_admin_analytics_expenses.sql`.
+It creates an admin-only expense ledger used for expected-expense and net-income
+estimates. Revenue is calculated from order payment statuses; estimated net
+income is not accounting profit.
+
 ## GitHub Pages
 
 Create a public GitHub repository named `FEAR_Admin`, push this project to its
