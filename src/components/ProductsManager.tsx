@@ -435,9 +435,9 @@ export default function ProductsManager() {
         <div className="flex items-end justify-between gap-4">
           <div>
             <h2 className="text-xl font-semibold">Catalog products</h2>
-              <p className="mt-1 text-sm text-neutral-600">
-                {products.length} product{products.length === 1 ? "" : "s"} in the database
-              </p>
+            <p className="mt-1 text-sm text-neutral-600">
+              {products.length} product{products.length === 1 ? "" : "s"} in the database
+            </p>
           </div>
           <button
             type="button"
@@ -596,19 +596,21 @@ export default function ProductsManager() {
             <div className="max-h-[calc(100vh-8rem)] overflow-y-auto p-5 sm:p-7">
               <div className="grid gap-6 md:grid-cols-2">
                 <div className="grid content-start gap-3">
-                  {[selectedProduct.front_image_path, selectedProduct.back_image_path]
-                    .filter((path): path is string => Boolean(path))
-                    .map((path, index) => {
-                      const url = imageUrl(path);
-                      return url ? (
-                        <img
-                          key={path}
-                          src={url}
-                          alt={`${selectedProduct.name} ${index === 0 ? "front" : "back"} view`}
-                          className="max-h-[440px] w-full bg-white object-contain"
-                        />
-                      ) : null;
-                    })}
+                  {[
+                    { path: selectedProduct.front_image_path, view: "front" },
+                    { path: selectedProduct.back_image_path, view: "back" },
+                  ].map(({ path, view }) => {
+                    if (!path) return null;
+                    const url = imageUrl(path);
+                    return url ? (
+                      <img
+                        key={path}
+                        src={url}
+                        alt={`${selectedProduct.name} ${view} view`}
+                        className="max-h-[440px] w-full bg-white object-contain"
+                      />
+                    ) : null;
+                  })}
                   {!selectedProduct.front_image_path && !selectedProduct.back_image_path && (
                     <p className="grid aspect-[4/3] place-items-center bg-white text-sm text-neutral-500">
                       No product images
