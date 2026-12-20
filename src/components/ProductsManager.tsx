@@ -1,0 +1,458 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { getSupabaseClient } from "../lib/supabase";
+
+type Size = "S" | "M" | "L" | "XL";
+
+interface Category {
+  slug: string;
+  name: string;
+}
+
+interface ProductRow {
+  slug: string;
+  name: string;
+  category_slug: string;
+  colorway: string;
+  is_active: boolean;
+  front_image_path: string | null;
+  product_variants: {
+    size: Size;
+    price_minor: number;
+    stock_quantity: number | null;
+  }[];
+}
+
+const SIZES: Size[] = ["S", "M", "L", "XL"];
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+function messageOf(error: unknown) {
+  return error instanceof Error ? error.message : "The request could not be completed.";
+}
+
+function makeSlug(value: string) {
+  return value
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 100);
+}
+
+function formatPrice(amountMinor: number) {
+  return new Intl.NumberFormat("en-ZA", {
+    style: "currency",
+    currency: "ZAR",
+  }).format(amountMinor / 100);
+}
+
+async function uploadProductImage(file: File, slug: string) {
+  if (!IMAGE_TYPES.has(file.type)) {
+    throw new Error("Choose a JPEG, PNG, or WebP image.");
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    throw new Error("Each product image must be 5 MB or smaller.");
+  }
+
+  const extension = file.type === "image/jpeg" ? "jpg" : file.type.split("/")[1];
+  const path = `products/${slug}/${crypto.randomUUID()}.${extension}`;
+  const { error } = await getSupabaseClient()
+    .storage.from("product-images")
+    .upload(path, file, { contentType: file.type, upsert: false });
+  if (error) throw error;
+  return path;
+}
+
+export default function ProductsManager() {
+  const formRef = useRef<HTMLFormElement>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [products, setProducts] = useState<ProductRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [submitError, setSubmitError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [categorySlug, setCategorySlug] = useState("");
+  const [colorway, setColorway] = useState("");
+  const [description, setDescription] = useState("");
+  const [price, setPrice] = useState("");
+  const [sizes, setSizes] = useState<Size[]>(["S", "M", "L", "XL"]);
+  const [stock, setStock] = useState("");
+  const [frontImage, setFrontImage] = useState<File | null>(null);
+  const [backImage, setBackImage] = useState<File | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    const load = async () => {
+      setLoading(true);
+      setLoadError("");
+      try {
+        const client = getSupabaseClient();
+        const [categoryResult, productResult] = await Promise.all([
+          client
+            .from("categories")
+            .select("slug, name")
+            .order("sort_order", { ascending: true }),
+          client
+            .from("products")
+            .select(
+              "slug, name, category_slug, colorway, is_active, front_image_path, product_variants(size, price_minor, stock_quantity)",
+            )
+            .order("created_at", { ascending: false }),
+        ]);
+        if (categoryResult.error) throw categoryResult.error;
+        if (productResult.error) throw productResult.error;
+        if (active) {
+          const loadedCategories = categoryResult.data ?? [];
+          setCategories(loadedCategories);
+          setCategorySlug((current) => current || loadedCategories[0]?.slug || "");
+          setProducts((productResult.data ?? []) as ProductRow[]);
+        }
+      } catch (error) {
+        if (active) setLoadError(messageOf(error));
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [refreshKey]);
+
+  const resetForm = () => {
+    formRef.current?.reset();
+    setName("");
+    setSlug("");
+    setColorway("");
+    setDescription("");
+    setPrice("");
+    setSizes(["S", "M", "L", "XL"]);
+    setStock("");
+    setFrontImage(null);
+    setBackImage(null);
+  };
+
+  const toggleSize = (size: Size) => {
+    setSizes((current) =>
+      current.includes(size)
+        ? current.filter((value) => value !== size)
+        : [...current, size].sort((a, b) => SIZES.indexOf(a) - SIZES.indexOf(b)),
+    );
+  };
+
+  const createProduct = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSubmitError("");
+    setSuccess("");
+
+    const normalizedSlug = makeSlug(slug);
+    const parsedPrice = Number(price);
+    const priceMinor = Math.round(parsedPrice * 100);
+    const stockQuantity = stock.trim() === "" ? null : Number(stock);
+
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalizedSlug)) {
+      setSubmitError("Enter a product slug using lowercase letters, numbers, and hyphens.");
+      return;
+    }
+    if (!Number.isFinite(parsedPrice) || priceMinor < 0 || !Number.isSafeInteger(priceMinor)) {
+      setSubmitError("Enter a valid product price.");
+      return;
+    }
+    if (sizes.length === 0) {
+      setSubmitError("Select at least one size.");
+      return;
+    }
+    if (
+      stockQuantity !== null &&
+      (!Number.isInteger(stockQuantity) || stockQuantity < 0)
+    ) {
+      setSubmitError("Stock must be a non-negative whole number, or left blank for untracked stock.");
+      return;
+    }
+    if (!frontImage) {
+      setSubmitError("Choose a front image for the product.");
+      return;
+    }
+
+    setSaving(true);
+    const uploadedPaths: string[] = [];
+    try {
+      const frontPath = await uploadProductImage(frontImage, normalizedSlug);
+      uploadedPaths.push(frontPath);
+      let backPath: string | null = null;
+      if (backImage) {
+        backPath = await uploadProductImage(backImage, normalizedSlug);
+        uploadedPaths.push(backPath);
+      }
+
+      const variants = sizes.map((size) => ({
+        size,
+        price_minor: priceMinor,
+        stock_quantity: stockQuantity,
+      }));
+      const { error } = await getSupabaseClient().rpc("admin_create_product", {
+        p_slug: normalizedSlug,
+        p_category_slug: categorySlug,
+        p_name: name.trim(),
+        p_colorway: colorway.trim(),
+        p_description: description.trim(),
+        p_front_image_path: frontPath,
+        p_back_image_path: backPath,
+        p_variants: variants,
+      });
+      if (error) throw error;
+
+      setSuccess(`${name.trim()} was added to the customer catalog.`);
+      resetForm();
+      setRefreshKey((current) => current + 1);
+    } catch (error) {
+      const failure = messageOf(error);
+      if (uploadedPaths.length > 0) {
+        try {
+          const { error: cleanupError } = await getSupabaseClient()
+            .storage.from("product-images")
+            .remove(uploadedPaths);
+          setSubmitError(
+            cleanupError
+              ? `${failure} Image cleanup also failed: ${cleanupError.message}`
+              : failure,
+          );
+        } catch (cleanupError) {
+          setSubmitError(
+            `${failure} Image cleanup also failed: ${messageOf(cleanupError)}`,
+          );
+        }
+      } else {
+        setSubmitError(failure);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="space-y-8">
+      <div>
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-red-700">
+          Catalog
+        </p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight">Products</h1>
+        <p className="mt-2 text-sm text-neutral-600">
+          Add products and size variants to the live customer catalog.
+        </p>
+      </div>
+
+      <form
+        ref={formRef}
+        onSubmit={createProduct}
+        className="grid gap-5 border border-black/10 bg-white p-5 sm:grid-cols-2 sm:p-7"
+      >
+        <h2 className="text-lg font-semibold sm:col-span-2">Add a product</h2>
+        <label className="grid gap-2 text-sm font-medium">
+          Product name
+          <input
+            required
+            maxLength={120}
+            value={name}
+            onChange={(event) => {
+              const nextName = event.target.value;
+              setName(nextName);
+              if (!slug || slug === makeSlug(name)) setSlug(makeSlug(nextName));
+            }}
+            className="min-h-11 border border-neutral-300 px-3"
+          />
+        </label>
+        <label className="grid gap-2 text-sm font-medium">
+          Product slug
+          <input
+            required
+            maxLength={100}
+            pattern="[a-z0-9]+(-[a-z0-9]+)*"
+            value={slug}
+            onChange={(event) => setSlug(event.target.value)}
+            className="min-h-11 border border-neutral-300 px-3"
+          />
+        </label>
+        <label className="grid gap-2 text-sm font-medium">
+          Category
+          <select
+            required
+            value={categorySlug}
+            onChange={(event) => setCategorySlug(event.target.value)}
+            className="min-h-11 border border-neutral-300 bg-white px-3"
+          >
+            {categories.map((category) => (
+              <option key={category.slug} value={category.slug}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-2 text-sm font-medium">
+          Colorway
+          <input
+            required
+            maxLength={80}
+            value={colorway}
+            onChange={(event) => setColorway(event.target.value)}
+            className="min-h-11 border border-neutral-300 px-3"
+          />
+        </label>
+        <label className="grid gap-2 text-sm font-medium">
+          Price (ZAR)
+          <input
+            type="number"
+            required
+            min="0"
+            step="0.01"
+            value={price}
+            onChange={(event) => setPrice(event.target.value)}
+            className="min-h-11 border border-neutral-300 px-3"
+          />
+        </label>
+        <label className="grid gap-2 text-sm font-medium">
+          Stock per size
+          <input
+            type="number"
+            min="0"
+            step="1"
+            value={stock}
+            onChange={(event) => setStock(event.target.value)}
+            placeholder="Blank means untracked"
+            className="min-h-11 border border-neutral-300 px-3"
+          />
+        </label>
+        <fieldset className="grid gap-2 sm:col-span-2">
+          <legend className="text-sm font-medium">Available sizes</legend>
+          <div className="flex flex-wrap gap-2">
+            {SIZES.map((size) => (
+              <label
+                key={size}
+                className="flex items-center gap-2 border border-neutral-200 px-3 py-2 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  checked={sizes.includes(size)}
+                  onChange={() => toggleSize(size)}
+                />
+                {size}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <label className="grid gap-2 text-sm font-medium">
+          Front image (JPEG, PNG, or WebP; up to 5 MB)
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            required
+            onChange={(event) => setFrontImage(event.target.files?.[0] ?? null)}
+            className="block min-h-11 w-full border border-neutral-300 px-3 py-2"
+          />
+        </label>
+        <label className="grid gap-2 text-sm font-medium">
+          Back image (optional; same limits)
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(event) => setBackImage(event.target.files?.[0] ?? null)}
+            className="block min-h-11 w-full border border-neutral-300 px-3 py-2"
+          />
+        </label>
+        <label className="grid gap-2 text-sm font-medium sm:col-span-2">
+          Description
+          <textarea
+            maxLength={1000}
+            rows={3}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            className="border border-neutral-300 px-3 py-2"
+          />
+        </label>
+        {submitError && (
+          <p role="alert" className="text-sm text-red-700 sm:col-span-2">
+            {submitError}
+          </p>
+        )}
+        {success && (
+          <p role="status" className="text-sm text-green-800 sm:col-span-2">
+            {success}
+          </p>
+        )}
+        <button
+          type="submit"
+          disabled={saving || categories.length === 0}
+          className="min-h-12 bg-neutral-950 px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 sm:col-span-2"
+        >
+          {saving ? "Saving product…" : "Add product"}
+        </button>
+      </form>
+
+      <section>
+        <div className="flex items-end justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-semibold">Catalog products</h2>
+            <p className="mt-1 text-sm text-neutral-600">
+              {products.length} product{products.length === 1 ? "" : "s"} in the database
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRefreshKey((current) => current + 1)}
+            className="text-sm font-semibold underline underline-offset-4"
+          >
+            Refresh
+          </button>
+        </div>
+        {loadError && (
+          <p role="alert" className="mt-4 border border-red-200 bg-white p-4 text-sm text-red-800">
+            {loadError}
+          </p>
+        )}
+        {loading ? (
+          <p className="mt-5 text-sm text-neutral-600" role="status">
+            Loading products…
+          </p>
+        ) : products.length > 0 ? (
+          <ul className="mt-4 divide-y divide-black/10 border-y border-black/10 bg-white">
+            {products.map((product) => (
+              <li
+                key={product.slug}
+                className="flex flex-wrap items-center justify-between gap-4 p-4"
+              >
+                <div>
+                  <p className="font-semibold">{product.name}</p>
+                  <p className="mt-1 text-xs text-neutral-600">
+                    {product.category_slug} · {product.colorway} · {product.slug}
+                  </p>
+                </div>
+                <div className="text-right text-sm">
+                  <p>
+                    {product.product_variants.length
+                      ? formatPrice(product.product_variants[0].price_minor)
+                      : "No active variants"}
+                  </p>
+                  <p className={product.is_active ? "text-green-800" : "text-neutral-500"}>
+                    {product.is_active ? "Active" : "Inactive"}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          !loadError && (
+            <p className="mt-4 border border-black/10 bg-white p-5 text-sm text-neutral-600">
+              {loading ? "Loading products…" : "No products found."}
+            </p>
+          )
+        )}
+      </section>
+    </section>
+  );
+}
