@@ -3,6 +3,6 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  base: "/FEAR_Admin/",
+  base: "/FEAR_ADMIN/",
   plugins: [react(), tailwindcss()],
 });

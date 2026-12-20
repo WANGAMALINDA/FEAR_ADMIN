@@ -36,6 +36,6 @@ Create a public GitHub repository named `FEAR_Admin`, push this project to its
 - `VITE_SUPABASE_PUBLISHABLE_KEY`
 
 In the repository settings, set Pages deployment to **GitHub Actions**. The
-workflow publishes the app at `https://wangamalinda.github.io/FEAR_Admin/`.
+workflow publishes the app at `https://wangamalinda.github.io/FEAR_ADMIN/`.
 These values are public build-time configuration; do not set a service-role
 key as either variable.
