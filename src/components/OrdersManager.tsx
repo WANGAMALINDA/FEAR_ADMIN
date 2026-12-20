@@ -66,6 +66,8 @@ const PAYMENT_STATUSES: { value: PaymentStatus; label: string }[] = [
   { value: "refunded", label: "Refunded" },
 ];
 
+const PAGE_SIZE = 7;
+
 function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "The request could not be completed.";
 }
@@ -318,6 +320,11 @@ export default function OrdersManager() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [paymentFilter, setPaymentFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -358,6 +365,35 @@ export default function OrdersManager() {
     };
   }, [refreshKey]);
 
+  useEffect(() => {
+    if (!selectedOrderId) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedOrderId(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [selectedOrderId]);
+
+  const normalizedSearch = search.trim().toLowerCase();
+  const filteredOrders = orders.filter((order) => {
+    const matchesSearch =
+      !normalizedSearch ||
+      [String(order.order_number), order.id, order.customer_name, order.customer_phone]
+        .some((value) => value.toLowerCase().includes(normalizedSearch));
+    return (
+      matchesSearch &&
+      (!statusFilter || order.status === statusFilter) &&
+      (!paymentFilter || order.payment_status === paymentFilter)
+    );
+  });
+  const pageCount = Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const visibleOrders = filteredOrders.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE,
+  );
+  const selectedOrder = orders.find((order) => order.id === selectedOrderId);
+
   return (
     <section className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -388,22 +424,181 @@ export default function OrdersManager() {
         <p role="status" className="text-sm text-neutral-600">
           Loading orders…
         </p>
-      ) : orders.length > 0 ? (
-        <div className="space-y-4">
-          {orders.map((order) => (
-            <OrderCard
-              key={order.id}
-              order={order}
-              onChanged={() => setRefreshKey((current) => current + 1)}
-            />
-          ))}
-        </div>
       ) : (
-        !error && (
-          <p className="border border-black/10 bg-white p-5 text-sm text-neutral-600">
-            No orders found.
-          </p>
-        )
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_190px_190px]">
+            <label className="grid gap-1.5 text-xs font-semibold text-neutral-600">
+              Search orders
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="Order ID, name, or phone"
+                className="min-h-11 border border-neutral-300 bg-white px-3 text-sm font-normal text-neutral-900"
+              />
+            </label>
+            <label className="grid gap-1.5 text-xs font-semibold text-neutral-600">
+              Order status
+              <select
+                value={statusFilter}
+                onChange={(event) => {
+                  setStatusFilter(event.target.value);
+                  setPage(1);
+                }}
+                className="min-h-11 border border-neutral-300 bg-white px-3 text-sm font-normal text-neutral-900"
+              >
+                <option value="">All statuses</option>
+                {ORDER_STATUSES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="grid gap-1.5 text-xs font-semibold text-neutral-600">
+              Payment status
+              <select
+                value={paymentFilter}
+                onChange={(event) => {
+                  setPaymentFilter(event.target.value);
+                  setPage(1);
+                }}
+                className="min-h-11 border border-neutral-300 bg-white px-3 text-sm font-normal text-neutral-900"
+              >
+                <option value="">All payment statuses</option>
+                {PAYMENT_STATUSES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {filteredOrders.length > 0 ? (
+            <>
+              <div className="overflow-x-auto border border-black/10 bg-white">
+                <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+                  <thead className="bg-neutral-100 text-xs uppercase tracking-wide text-neutral-600">
+                    <tr>
+                      <th scope="col" className="px-4 py-3 font-semibold">Order ID</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Name</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Phone</th>
+                      <th scope="col" className="px-4 py-3 text-right font-semibold">Total</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Order status</th>
+                      <th scope="col" className="px-4 py-3 font-semibold">Payment status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-black/10">
+                    {visibleOrders.map((order) => (
+                      <tr
+                        key={order.id}
+                        tabIndex={0}
+                        onClick={() => setSelectedOrderId(order.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            setSelectedOrderId(order.id);
+                          }
+                        }}
+                        className="cursor-pointer hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-red-700"
+                        aria-label={`View order ${order.order_number} for ${order.customer_name}`}
+                      >
+                        <td className="whitespace-nowrap px-4 py-4 font-semibold">
+                          #{order.order_number}
+                        </td>
+                        <td className="px-4 py-4">{order.customer_name}</td>
+                        <td className="whitespace-nowrap px-4 py-4">{order.customer_phone}</td>
+                        <td className="whitespace-nowrap px-4 py-4 text-right font-medium">
+                          {formatPrice(order.total_minor, order.currency)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-4">
+                          {ORDER_STATUSES.find((item) => item.value === order.status)?.label ??
+                            order.status}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-4 capitalize">
+                          {order.payment_status}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-neutral-600">
+                <p>
+                  Showing {(currentPage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(currentPage * PAGE_SIZE, filteredOrders.length)} of{" "}
+                  {filteredOrders.length} orders
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPage((current) => Math.max(1, current - 1))}
+                    disabled={currentPage === 1}
+                    className="min-h-10 border border-neutral-300 bg-white px-3 font-semibold text-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Previous
+                  </button>
+                  <span className="px-2">
+                    {currentPage} / {pageCount}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+                    disabled={currentPage === pageCount}
+                    className="min-h-10 border border-neutral-300 bg-white px-3 font-semibold text-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <p className="border border-black/10 bg-white p-5 text-sm text-neutral-600">
+              {orders.length ? "No orders match your search and filters." : "No orders found."}
+            </p>
+          )}
+        </div>
+      )}
+
+      {selectedOrder && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/60 p-4 sm:p-8"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedOrderId(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="order-dialog-title"
+            className="my-auto w-full max-w-4xl bg-[#f3f1ed] shadow-2xl"
+          >
+            <header className="flex items-center justify-between border-b border-black/10 bg-white px-5 py-4">
+              <h2 id="order-dialog-title" className="text-lg font-semibold">
+                Order #{selectedOrder.order_number}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSelectedOrderId(null)}
+                aria-label="Close order details"
+                className="grid size-10 place-items-center text-2xl leading-none text-neutral-600 hover:bg-neutral-100"
+              >
+                ×
+              </button>
+            </header>
+            <div className="max-h-[calc(100vh-8rem)] overflow-y-auto p-4 sm:p-6">
+              <OrderCard
+                order={selectedOrder}
+                onChanged={() => setRefreshKey((current) => current + 1)}
+              />
+            </div>
+          </section>
+        </div>
       )}
     </section>
   );

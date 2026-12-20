@@ -13,8 +13,10 @@ interface ProductRow {
   name: string;
   category_slug: string;
   colorway: string;
+  description: string;
   is_active: boolean;
   front_image_path: string | null;
+  back_image_path: string | null;
   product_variants: {
     size: Size;
     price_minor: number;
@@ -73,6 +75,10 @@ export default function ProductsManager() {
   const [success, setSuccess] = useState("");
   const [saving, setSaving] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [activeFilter, setActiveFilter] = useState("");
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [categorySlug, setCategorySlug] = useState("");
@@ -100,7 +106,7 @@ export default function ProductsManager() {
           client
             .from("products")
             .select(
-              "slug, name, category_slug, colorway, is_active, front_image_path, product_variants(size, price_minor, stock_quantity)",
+              "slug, name, category_slug, colorway, description, is_active, front_image_path, back_image_path, product_variants(size, price_minor, stock_quantity)",
             )
             .order("created_at", { ascending: false }),
         ]);
@@ -124,6 +130,15 @@ export default function ProductsManager() {
       active = false;
     };
   }, [refreshKey]);
+
+  useEffect(() => {
+    if (!selectedSlug) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelectedSlug(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [selectedSlug]);
 
   const resetForm = () => {
     formRef.current?.reset();
@@ -235,6 +250,28 @@ export default function ProductsManager() {
       setSaving(false);
     }
   };
+
+  const normalizedSearch = search.trim().toLowerCase();
+  const filteredProducts = products.filter((product) => {
+    const matchesSearch = [
+      product.name,
+      product.slug,
+      product.category_slug,
+      product.colorway,
+      product.description,
+    ].some((value) => value.toLowerCase().includes(normalizedSearch));
+    return (
+      matchesSearch &&
+      (!categoryFilter || product.category_slug === categoryFilter) &&
+      (!activeFilter ||
+        (activeFilter === "active" ? product.is_active : !product.is_active))
+    );
+  });
+  const selectedProduct = products.find((product) => product.slug === selectedSlug);
+  const imageUrl = (path: string | null) =>
+    path
+      ? getSupabaseClient().storage.from("product-images").getPublicUrl(path).data.publicUrl
+      : null;
 
   return (
     <section className="space-y-8">
@@ -398,9 +435,9 @@ export default function ProductsManager() {
         <div className="flex items-end justify-between gap-4">
           <div>
             <h2 className="text-xl font-semibold">Catalog products</h2>
-            <p className="mt-1 text-sm text-neutral-600">
-              {products.length} product{products.length === 1 ? "" : "s"} in the database
-            </p>
+              <p className="mt-1 text-sm text-neutral-600">
+                {products.length} product{products.length === 1 ? "" : "s"} in the database
+              </p>
           </div>
           <button
             type="button"
@@ -420,31 +457,107 @@ export default function ProductsManager() {
             Loading products…
           </p>
         ) : products.length > 0 ? (
-          <ul className="mt-4 divide-y divide-black/10 border-y border-black/10 bg-white">
-            {products.map((product) => (
-              <li
-                key={product.slug}
-                className="flex flex-wrap items-center justify-between gap-4 p-4"
-              >
-                <div>
-                  <p className="font-semibold">{product.name}</p>
-                  <p className="mt-1 text-xs text-neutral-600">
-                    {product.category_slug} · {product.colorway} · {product.slug}
-                  </p>
-                </div>
-                <div className="text-right text-sm">
-                  <p>
-                    {product.product_variants.length
-                      ? formatPrice(product.product_variants[0].price_minor)
-                      : "No active variants"}
-                  </p>
-                  <p className={product.is_active ? "text-green-800" : "text-neutral-500"}>
-                    {product.is_active ? "Active" : "Inactive"}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <>
+            <div className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_190px_170px]">
+              <label className="grid gap-1.5 text-xs font-semibold text-neutral-600">
+                Search products
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Name, slug, category, or colorway"
+                  className="min-h-11 border border-neutral-300 bg-white px-3 text-sm font-normal text-neutral-900"
+                />
+              </label>
+              <label className="grid gap-1.5 text-xs font-semibold text-neutral-600">
+                Category
+                <select
+                  value={categoryFilter}
+                  onChange={(event) => setCategoryFilter(event.target.value)}
+                  className="min-h-11 border border-neutral-300 bg-white px-3 text-sm font-normal text-neutral-900"
+                >
+                  <option value="">All categories</option>
+                  {categories.map((category) => (
+                    <option key={category.slug} value={category.slug}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid gap-1.5 text-xs font-semibold text-neutral-600">
+                Product status
+                <select
+                  value={activeFilter}
+                  onChange={(event) => setActiveFilter(event.target.value)}
+                  className="min-h-11 border border-neutral-300 bg-white px-3 text-sm font-normal text-neutral-900"
+                >
+                  <option value="">All products</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </label>
+            </div>
+            <p className="mt-4 text-sm text-neutral-600">
+              Showing {filteredProducts.length} of {products.length} products
+            </p>
+            {filteredProducts.length > 0 ? (
+              <ul className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {filteredProducts.map((product) => {
+                  const frontImageUrl = imageUrl(product.front_image_path);
+                  return (
+                    <li key={product.slug}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSlug(product.slug)}
+                        className="group flex h-full w-full flex-col overflow-hidden border border-black/10 bg-white text-left transition hover:border-neutral-500 hover:shadow-md focus-visible:outline"
+                        aria-label={`View details for ${product.name}`}
+                      >
+                        <div className="aspect-[4/3] w-full overflow-hidden bg-neutral-100">
+                          {frontImageUrl ? (
+                            <img
+                              src={frontImageUrl}
+                              alt=""
+                              className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
+                            />
+                          ) : (
+                            <div className="grid h-full place-items-center text-sm text-neutral-500">
+                              No product image
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex flex-1 items-start justify-between gap-3 p-4">
+                          <div className="min-w-0">
+                            <p className="font-semibold">{product.name}</p>
+                            <p className="mt-1 truncate text-xs text-neutral-600">
+                              {categories.find((category) => category.slug === product.category_slug)
+                                ?.name ?? product.category_slug}{" "}
+                              · {product.colorway}
+                            </p>
+                            <p
+                              className={`mt-3 text-xs font-semibold ${
+                                product.is_active ? "text-green-800" : "text-neutral-500"
+                              }`}
+                            >
+                              {product.is_active ? "Active" : "Inactive"}
+                            </p>
+                          </div>
+                          <p className="shrink-0 text-sm font-semibold">
+                            {product.product_variants.length
+                              ? formatPrice(product.product_variants[0].price_minor)
+                              : "No variants"}
+                          </p>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="mt-3 border border-black/10 bg-white p-5 text-sm text-neutral-600">
+                No products match your search and filters.
+              </p>
+            )}
+          </>
         ) : (
           !loadError && (
             <p className="mt-4 border border-black/10 bg-white p-5 text-sm text-neutral-600">
@@ -453,6 +566,122 @@ export default function ProductsManager() {
           )
         )}
       </section>
+
+      {selectedProduct && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/60 p-4 sm:p-8"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedSlug(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="product-dialog-title"
+            className="my-auto w-full max-w-4xl bg-[#f3f1ed] shadow-2xl"
+          >
+            <header className="flex items-center justify-between border-b border-black/10 bg-white px-5 py-4">
+              <h2 id="product-dialog-title" className="text-lg font-semibold">
+                Product details
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSelectedSlug(null)}
+                aria-label="Close product details"
+                className="grid size-10 place-items-center text-2xl leading-none text-neutral-600 hover:bg-neutral-100"
+              >
+                ×
+              </button>
+            </header>
+            <div className="max-h-[calc(100vh-8rem)] overflow-y-auto p-5 sm:p-7">
+              <div className="grid gap-6 md:grid-cols-2">
+                <div className="grid content-start gap-3">
+                  {[selectedProduct.front_image_path, selectedProduct.back_image_path]
+                    .filter((path): path is string => Boolean(path))
+                    .map((path, index) => {
+                      const url = imageUrl(path);
+                      return url ? (
+                        <img
+                          key={path}
+                          src={url}
+                          alt={`${selectedProduct.name} ${index === 0 ? "front" : "back"} view`}
+                          className="max-h-[440px] w-full bg-white object-contain"
+                        />
+                      ) : null;
+                    })}
+                  {!selectedProduct.front_image_path && !selectedProduct.back_image_path && (
+                    <p className="grid aspect-[4/3] place-items-center bg-white text-sm text-neutral-500">
+                      No product images
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-[0.18em] text-red-700">
+                        {categories.find((category) => category.slug === selectedProduct.category_slug)
+                          ?.name ?? selectedProduct.category_slug}
+                      </p>
+                      <h3 className="mt-2 text-2xl font-semibold">{selectedProduct.name}</h3>
+                    </div>
+                    <span
+                      className={`border px-2.5 py-1 text-xs font-semibold ${
+                        selectedProduct.is_active
+                          ? "border-green-200 bg-green-50 text-green-800"
+                          : "border-neutral-200 bg-neutral-100 text-neutral-600"
+                      }`}
+                    >
+                      {selectedProduct.is_active ? "Active" : "Inactive"}
+                    </span>
+                  </div>
+                  <dl className="mt-6 grid gap-3 border-y border-black/10 py-4 text-sm">
+                    <div>
+                      <dt className="text-xs text-neutral-500">Product slug</dt>
+                      <dd className="mt-1 font-medium">{selectedProduct.slug}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-neutral-500">Colorway</dt>
+                      <dd className="mt-1 font-medium">{selectedProduct.colorway}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-neutral-500">Description</dt>
+                      <dd className="mt-1 whitespace-pre-wrap leading-6">
+                        {selectedProduct.description || "No description provided."}
+                      </dd>
+                    </div>
+                  </dl>
+                  <section className="mt-5">
+                    <h4 className="text-sm font-semibold">Available sizes and stock</h4>
+                    {selectedProduct.product_variants.length > 0 ? (
+                      <ul className="mt-2 divide-y divide-black/10 border-y border-black/10 bg-white text-sm">
+                        {selectedProduct.product_variants
+                          .slice()
+                          .sort((first, second) => SIZES.indexOf(first.size) - SIZES.indexOf(second.size))
+                          .map((variant) => (
+                            <li
+                              key={variant.size}
+                              className="flex items-center justify-between gap-3 px-3 py-2.5"
+                            >
+                              <span className="font-medium">Size {variant.size}</span>
+                              <span>{formatPrice(variant.price_minor)}</span>
+                              <span className="text-neutral-600">
+                                {variant.stock_quantity === null
+                                  ? "Untracked stock"
+                                  : `${variant.stock_quantity} in stock`}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-2 text-sm text-neutral-600">No size variants are available.</p>
+                    )}
+                  </section>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
     </section>
   );
 }
